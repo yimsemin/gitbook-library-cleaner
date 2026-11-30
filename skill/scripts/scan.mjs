@@ -2,7 +2,8 @@
 import { api as gitbook } from './gitbook.mjs';
 import { allPages, classify, collectDocuments, revisionText } from './lib.mjs';
 
-const PROTECTED_STATUSES = ['draft', 'open', 'archived']; // 병합되지 않은 Change Request
+const ACTIVE_STATUSES = ['draft', 'open'];
+const PROTECTED_STATUSES = [...ACTIVE_STATUSES, 'archived']; // 병합되지 않은 Change Request
 
 async function snapshot(api, spaceId) {
   const [space, ...lists] = await Promise.all([
@@ -20,8 +21,8 @@ function fingerprint({ space, changeRequests }) {
 }
 
 /** 한 스페이스의 본문과 미병합 Change Request를 모두 읽는다. */
-async function readSpace(api, spaceId, label) {
-  const before = await snapshot(api, spaceId);
+async function readSpace(api, spaceId, label, before) {
+  before ??= await snapshot(api, spaceId);
   const sources = [];
   const problems = [];
   const documents = new Map(); // documentId -> label
@@ -80,8 +81,18 @@ async function readSite(api, organization, site) {
 
 export async function scan(spaceId, { changeRequest, api = gitbook } = {}) {
   const { requests: requestsBefore } = api.usage();
-  // 조직을 알아야 나머지 검사 범위를 정할 수 있다.
-  const { organization } = await api.space(spaceId);
+  const before = await snapshot(api, spaceId);
+  const active = before.changeRequests.filter((cr) => ACTIVE_STATUSES.includes(cr.status));
+  const targetCR = changeRequest === undefined
+    ? active.sort((a, b) => b.number - a.number)[0]
+    : active.find((cr) => String(cr.number) === String(changeRequest));
+  if (!targetCR) {
+    if (changeRequest !== undefined) throw new Error(`초안 또는 열린 상태의 Change Request가 아닙니다: #${changeRequest}`);
+    throw Object.assign(new Error('초안 또는 열린 Change Request가 없습니다. GitBook에서 새 초안을 만든 뒤 그 번호로 다시 검사하세요.'), {
+      code: 'CHANGE_REQUEST_REQUIRED',
+    });
+  }
+  const { organization } = before.space;
 
   // 같은 조직의 다른 스페이스가 이 스페이스의 파일을 참조할 수 있다.
   const listed = await api.spaces(organization);
@@ -90,7 +101,7 @@ export async function scan(spaceId, { changeRequest, api = gitbook } = {}) {
     .filter((s) => s.id !== spaceId);
 
   const [target, otherResults, sites] = await Promise.all([
-    readSpace(api, spaceId, ''),
+    readSpace(api, spaceId, '', before),
     Promise.all(others.map((other) => readSpace(api, other.id, `[${other.title}] `))),
     api.sites(organization).then((list) => Promise.all(list.map((site) => readSite(api, organization, site)))),
   ]);
@@ -101,22 +112,14 @@ export async function scan(spaceId, { changeRequest, api = gitbook } = {}) {
   const problems = results.flatMap((r) => r.problems);
   if (listed.length === others.length) problems.push('조직의 스페이스 목록에 대상 스페이스가 없습니다');
 
-  let targetCR = null;
-  if (changeRequest !== undefined) {
-    targetCR = target.changeRequests.find((c) => String(c.number) === String(changeRequest));
-    if (!targetCR || !['draft', 'open'].includes(targetCR.status)) {
-      throw new Error(`초안 또는 열린 상태의 Change Request가 아닙니다: #${changeRequest}`);
-    }
-  }
-
   const mainFiles = await api.mainFiles(spaceId);
-  const targetFiles = targetCR ? await api.changeRequestFiles(spaceId, targetCR.id) : mainFiles;
+  const targetFiles = await api.changeRequestFiles(spaceId, targetCR.id);
   const files = classify(targetFiles, sources);
 
   return {
     scannedAt: new Date().toISOString(),
     space: { id: spaceId, title: space.title, organization: space.organization, revision: space.revision },
-    changeRequest: targetCR && {
+    changeRequest: {
       id: targetCR.id,
       number: targetCR.number,
       subject: targetCR.subject,

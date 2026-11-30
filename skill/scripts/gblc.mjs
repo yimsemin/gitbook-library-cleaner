@@ -23,7 +23,7 @@ const USAGE = `사용법
   gblc.mjs scan <스페이스 URL|ID> [--cr <번호>] [--out <폴더>]
   gblc.mjs prepare --report <report.json> --approve <승인 ID> [--only <파일ID,...>] [--batch <개수>]
   gblc.mjs verify --pending <pending.json> [--next] [--wait <초>]
-종료 코드: 0 성공, 1 실패, 2 사용법 오류, 3 로그인 필요`;
+종료 코드: 0 성공, 1 실패, 2 사용법 오류, 3 로그인 필요, 4 Change Request 필요`;
 
 const readJSON = (path) => JSON.parse(readFileSync(path, 'utf8'));
 const writeJSON = (path, data) => writeFileSync(path, JSON.stringify(data, null, 1));
@@ -38,7 +38,7 @@ function summarize(result) {
   const c = result.coverage;
   return [
     `스페이스: ${result.space.title}`,
-    `기준: ${result.changeRequest ? `Change Request #${result.changeRequest.number} (${result.changeRequest.subject})` : '본문'}`,
+    `기준: Change Request #${result.changeRequest.number} (${result.changeRequest.subject})`,
     `검사 범위: 문서 ${c.documents}개, 미병합 Change Request ${c.unmergedChangeRequests.map((n) => `#${n}`).join(', ') || '없음'}, 다른 스페이스 ${c.otherSpaces}개, 사이트 ${c.sites}개`,
     line('unused', '삭제 후보(미사용 이미지)'),
     line('referenced', '사용 중'),
@@ -57,7 +57,7 @@ async function runScan(input, values) {
   mkdirSync(out, { recursive: true });
 
   const candidates = result.files.filter((f) => f.status === 'unused').sort((a, b) => a.name.localeCompare(b.name));
-  const approval = planId(spaceId, result.changeRequest?.id, candidates.map((f) => f.id));
+  const approval = planId(spaceId, result.changeRequest.id, candidates.map((f) => f.id));
   const { sources, usage, ...report } = result;
   writeJSON(join(out, 'report.json'), { ...report, planId: approval });
   writeFileSync(
@@ -66,10 +66,15 @@ async function runScan(input, values) {
   );
 
   console.log(summarize(result));
+  if (result.complete && candidates.length > 0 && candidates.length <= 10) {
+    console.log('삭제 후보 목록 (파일명 / 용량 / 파일 ID)');
+    for (const { id, name, size } of candidates) {
+      console.log(`  ${JSON.stringify(name)} / ${formatBytes(size)} / ${id}`);
+    }
+  }
   console.log(`전체 목록: ${join(out, 'candidates.tsv')}`);
   console.log(`보고서: ${join(out, 'report.json')}`);
-  if (result.complete && result.changeRequest && candidates.length) console.log(`승인 ID: ${approval}`);
-  else if (!result.changeRequest) console.log('삭제하려면 --cr <번호>를 지정해 다시 검사하세요.');
+  if (result.complete && candidates.length) console.log(`승인 ID: ${approval}`);
   console.log('Dry run: 아무것도 삭제하지 않았습니다.');
 }
 
@@ -91,6 +96,7 @@ function loadApproval({ report: path, approve, only }) {
 /** 방금 한 검사(fresh)를 기준으로 다음 묶음의 스크립트와 검증 기준을 만든다. */
 function writeBatch(request, fresh) {
   const { report, approved } = loadApproval(request);
+  if (fresh.changeRequest.id !== report.changeRequest.id) throw new Error('검사한 Change Request와 삭제 대상이 일치하지 않습니다');
   if (!fresh.complete) throw new Error(`재검사 불완전: ${fresh.problems.join(' / ')}`);
   const { batch, remaining } = selectBatch(approved, fresh.files, request.batch);
   if (!batch.length) return console.log('삭제할 파일이 남아 있지 않습니다.');
@@ -144,22 +150,22 @@ async function runVerify(values) {
   const waitSeconds = integerOption(values.wait, 'wait', { fallback: 180, min: 0 });
   const pending = readJSON(values.pending);
   const { spaceId, changeRequestId } = pending;
-  const targets = new Map(pending.files.map((f) => [f.id, f]));
+  const targets = new Set(pending.files.map((f) => f.id));
   const deadline = Date.now() + waitSeconds * 1000;
 
-  // 화면에서 삭제한 내용은 API에 늦게 반영된다.
-  let current;
+  // 화면에서 삭제한 내용이 API에 반영될 때까지 기다린다.
   for (;;) {
-    current = new Set((await api.changeRequestFiles(spaceId, changeRequestId)).map((f) => f.id));
-    if (![...targets.keys()].some((id) => current.has(id)) || Date.now() > deadline) break;
+    const files = await api.changeRequestFiles(spaceId, changeRequestId);
+    if (!files.some((f) => targets.has(f.id)) || Date.now() >= deadline) break;
     await new Promise((r) => setTimeout(r, 10_000));
   }
 
-  const remaining = pending.files.filter((f) => current.has(f.id));
-  const removed = pending.changeRequestFileIds.filter((id) => !current.has(id));
-  const unexpected = removed.filter((id) => !targets.has(id));
-
+  // 다음 묶음의 기준과 동일한 파일 목록으로 삭제를 검증한다.
   const fresh = await scan(spaceId, { changeRequest: pending.changeRequestNumber });
+  if (fresh.changeRequest.id !== changeRequestId) throw new Error('삭제한 Change Request와 검증 대상이 일치하지 않습니다');
+  const current = new Set(fresh.files.map((f) => f.id));
+  const remaining = pending.files.filter((f) => current.has(f.id));
+  const unexpected = pending.changeRequestFileIds.filter((id) => !current.has(id) && !targets.has(id));
   const gone = pending.files.filter((f) => !current.has(f.id));
   const broken = [];
   for (const source of fresh.sources) {
@@ -211,5 +217,5 @@ try {
   }
 } catch (error) {
   console.error(`오류: ${error.message}`);
-  process.exitCode = error.code === 'LOGIN_REQUIRED' ? 3 : 1;
+  process.exitCode = { LOGIN_REQUIRED: 3, CHANGE_REQUEST_REQUIRED: 4 }[error.code] ?? 1;
 }

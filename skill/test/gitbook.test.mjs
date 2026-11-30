@@ -157,18 +157,49 @@ test('without a saved login the command exits with the login code and says how t
 function fakeSpace(overrides = {}) {
   const file = { id: 'file1', name: 'a.png', size: 1, contentType: 'image/png', downloadURL: '/uploads/key1/a.png' };
   const revision = { pages: [{ type: 'document', documentId: 'd1', title: '문서' }] };
+  const request = { id: 'cr', number: 12, status: 'open', revision: 'cr1' };
   return {
     usage: () => ({ requests: 0, rateLimit: null }),
     space: async () => ({ title: '대상', organization: 'o', revision: 'r1' }),
     spaces: async () => [{ id: 's', title: '대상' }],
     mainRevision: async () => revision,
     mainFiles: async () => [file],
-    changeRequests: async () => [],
+    changeRequests: async (_, status) => status === 'open' ? [request] : [],
+    changeRequestRevision: async () => ({ pages: [] }),
+    changeRequestFiles: async () => [file],
     document: async () => ({ nodes: [] }),
     sites: async () => [],
     ...overrides,
   };
 }
+
+test('scan uses the latest eligible change request unless a specific one is requested', async () => {
+  const requests = [
+    { id: 'draft10', number: 10, status: 'draft', revision: 'r10' },
+    { id: 'open9', number: 9, status: 'open', revision: 'r9' },
+    { id: 'open2', number: 2, status: 'open', revision: 'r2' },
+    { id: 'archived11', number: 11, status: 'archived', revision: 'r11' },
+  ];
+  const api = fakeSpace({
+    changeRequests: async (_, status) => requests.filter((request) => request.status === status),
+    changeRequestFiles: async (_, id) => [{ id: 'file-' + id, name: id + '.png', size: 1 }],
+  });
+
+  const latest = await scan('s', { api });
+  assert.equal(latest.changeRequest.id, 'draft10');
+  assert.deepEqual(latest.files.map((file) => file.id), ['file-draft10']);
+  const explicit = await scan('s', { api, changeRequest: '2' });
+  assert.equal(explicit.changeRequest.id, 'open2');
+  assert.deepEqual(explicit.files.map((file) => file.id), ['file-open2']);
+  await assert.rejects(scan('s', { api, changeRequest: '11' }), /초안 또는 열린 상태/);
+});
+
+test('scan requires a new draft when only archived change requests exist', async () => {
+  const api = fakeSpace({
+    changeRequests: async (_, status) => status === 'archived' ? [{ id: 'archive', number: 11, status }] : [],
+  });
+  await assert.rejects(scan('s', { api }), { code: 'CHANGE_REQUEST_REQUIRED' });
+});
 
 test('a change during the scan makes it incomplete', async () => {
   assert.equal((await scan('s', { api: fakeSpace() })).complete, true);
@@ -181,4 +212,49 @@ test('a change during the scan makes it incomplete', async () => {
 
 test('a document that cannot be read stops the scan', async () => {
   await assert.rejects(scan('s', { api: fakeSpace({ document: async () => ({}) }) }), /문서 형식/);
+});
+
+test('verify blocks the next batch when an unrelated file disappears during the rescan', () => {
+  const folder = mkdtempSync(fileURLToPath(new URL('./.gblc-verify-', import.meta.url)));
+  try {
+    const pending = join(folder, 'pending.json');
+    writeFileSync(pending, JSON.stringify({
+      spaceId: 's',
+      changeRequestId: 'cr',
+      changeRequestNumber: 12,
+      files: [{ id: 'approved', name: 'approved.png', size: 1, uploadKey: 'approvedKey' }],
+      mainRevision: 'r1',
+      mainFileIds: ['file1'],
+      changeRequestFileIds: ['approved', 'unrelated'],
+    }));
+    const apiUrl = new URL('../scripts/gitbook.mjs', import.meta.url).href;
+    const fixture = `
+      import { api } from ${JSON.stringify(apiUrl)};
+      const fakeSpace = ${fakeSpace.toString()};
+      const requests = [
+        { id: 'cr', number: 12, status: 'open', revision: 'cr1' },
+        { id: 'newer', number: 13, status: 'open', revision: 'cr2' },
+      ];
+      let reads = 0;
+      Object.assign(api, fakeSpace({
+        changeRequests: async (_, status) => status === 'open' ? requests : [],
+        changeRequestFiles: async (_, id) => {
+          if (id !== 'cr') throw new Error('Verification switched change requests');
+          return ++reads === 1 ? [{ id: 'unrelated' }] : [];
+        },
+      }));
+    `;
+    const preload = `data:text/javascript,${encodeURIComponent(fixture)}`;
+    const command = fileURLToPath(new URL('../scripts/gblc.mjs', import.meta.url));
+    const result = spawnSync(process.execPath, ['--import', preload, command, 'verify', '--pending', pending, '--next'], {
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
+
+    assert.match(result.stdout, /대상 밖 삭제: unrelated/);
+    assert.doesNotMatch(result.stdout, /검증 통과/);
+    assert.equal(result.status, 1, result.stderr);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
