@@ -11,6 +11,7 @@ coverage/
 *.pem
 *.key
 .claude/settings.local.json
+.claude/skills/gitbook-library-cleaner
 .claude/worktrees/
 .agents/
 .DS_Store
