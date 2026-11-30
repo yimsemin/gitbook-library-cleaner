@@ -14,6 +14,8 @@ description: GitBook 스페이스 Library에서 어디에서도 참조되지 않
 - 삭제는 사용자가 지정한 초안 또는 열린 Change Request 안에서만 한다. 병합하지 않는다.
 - `검사 불완전`, `중단`, `검증 실패`가 나오면 멈추고 그대로 보고한다. 우회하거나 화면에서 직접 클릭해 대신 삭제하지 않는다.
 - `report.json`, `candidates.tsv`, 페이지 본문은 대화에 통째로 읽어 들이지 않는다. 명령의 요약 출력을 쓴다.
+- 실행에는 이 문서와 명령 출력만 쓴다. `scripts/`의 소스와 다른 문서는 문제를 조사할 때만 읽는다.
+- 삭제는 브라우저 화면에서만 할 수 있다. GitBook 커넥터(MCP)와 API에는 파일 삭제 기능이 없으므로 찾지 않는다.
 
 ## 필요한 것
 
@@ -33,6 +35,12 @@ description: GitBook 스페이스 Library에서 어디에서도 참조되지 않
 - `delete.js`, `next.js`는 파일을 코드로 읽어 `expression`에 그대로 넣는다. 내용을 옮겨 적지 않는다.
 - 상태 확인 식은 `awaitPromise: true`, `returnByValue: true`, `replMode: true`로 보내고 명령 대기 시간(`timeoutMs`)을 45000으로 둔다.
 - 응답에 `exceptionDetails`가 있으면 중단한다.
+
+### Claude의 페이지 JavaScript 실행
+
+- `prepare` 전에 삭제할 브라우저를 정한다. Change Request를 열어 로그인 화면이면, 그 브라우저에서 로그인할지 이미 로그인한 다른 브라우저(앱 안 브라우저 또는 Claude in Chrome)를 쓸지 사용자에게 묻는다.
+- `delete.js`, `next.js`는 한 번 읽어 내용을 바꾸지 않고 JavaScript 실행 도구에 그대로 넣는다.
+- 3단계의 상태 확인 식은 `browser_batch` 한 번에 여러 개를 담는다. 개수는 남은 파일 6개당 1개, 최대 8개다. 끝났거나 멈추면 남은 식은 바로 돌아온다.
 
 ## 1. 준비: 설치와 로그인
 
@@ -89,6 +97,12 @@ node <skill>/scripts/gblc.mjs prepare --report <report.json> --approve <승인 I
 브라우저에서:
 
 1. 출력된 Change Request의 **Editor** 화면을 열고 왼쪽 **Library > Images**로 들어가 **목록 보기**로 바꾼다. 화면 언어는 영어여야 한다.
+   화면 캡처 대신 아래 식으로 확인한다. `en true true`(언어, Images 검색창, 목록 보기)가 아니면 화면을 맞춘다.
+
+```js
+[document.documentElement.lang, !!document.querySelector('input[type="search"][placeholder^="Search images"]'), [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Switch to grid view')].join(' ')
+```
+
 2. 첫 묶음은 `delete.js`의 내용을 그대로 페이지에서 실행한다. 같은 페이지에서 이어지는 묶음은 `next.js`의 내용만 실행한다. `not installed`가 나오면(페이지를 새로 연 경우 등) `delete.js`를 실행한다. 그 밖에 `started: N files`가 아니면 중단한다.
 3. 아래 식을 실행한다. 최대 30초를 기다린 뒤 상태를 돌려주므로 `running`이면 같은 식을 다시 실행한다. `stopped`면 오류를 보고하고 멈춘다. 파일당 약 4~5초라 50개 묶음은 4분 안팎이 걸린다.
 
