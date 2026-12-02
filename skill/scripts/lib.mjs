@@ -109,10 +109,11 @@ export function browserScripts(template, job) {
 /** 명령행의 정수 옵션. 잘못된 값은 조용히 넘기지 않는다. */
 export function integerOption(value, name, { fallback, min }) {
   if (value === undefined) return fallback;
-  if (!/^\d+$/.test(value) || Number(value) < min) {
+  const number = Number(value);
+  if (!/^\d+$/.test(value) || number < min) {
     throw new Error(`--${name}에는 ${min} 이상의 정수를 지정하세요: ${value}`);
   }
-  return Number(value);
+  return number;
 }
 
 /** 동시에 최대 max개만 실행한다. 하나가 실패하면 대기 중인 작업은 시작하지 않는다. */
