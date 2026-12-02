@@ -219,29 +219,36 @@ test('a batch is refused only when the quota cannot cover its verification', () 
 
 test('the limiter caps concurrency and starts nothing new after a failure', async () => {
   const limited = limiter(2);
+  const { promise: release, resolve: releaseTasks } = Promise.withResolvers();
   let active = 0;
   let peak = 0;
-  const task = async (value) => {
+  const values = [1, 2, 3, 4, 5];
+  const tasks = values.map((value) => limited(async () => {
     peak = Math.max(peak, ++active);
-    await new Promise((r) => setTimeout(r, 5));
+    await release;
     active--;
     return value;
-  };
-  assert.deepEqual(await Promise.all([1, 2, 3, 4, 5].map((n) => limited(() => task(n)))), [1, 2, 3, 4, 5]);
+  }));
+  releaseTasks();
+  assert.deepEqual(await Promise.all(tasks), values);
   assert.equal(peak, 2);
 
   const failing = limiter(1);
+  const error = new Error('boom');
   let started = 0;
   const results = await Promise.allSettled(
     [0, 1, 2].map(() =>
       failing(async () => {
         started++;
-        throw new Error('boom');
+        throw error;
       }),
     ),
   );
   assert.equal(started, 1);
-  assert.ok(results.every((r) => r.status === 'rejected'));
+  for (const result of results) {
+    assert.equal(result.status, 'rejected');
+    assert.strictEqual(result.reason, error);
+  }
 });
 
 test('every module loads', async () => {
