@@ -1,4 +1,4 @@
-name: ysm contribution policy
+name: Contribution
 
 on:
   pull_request:
@@ -58,7 +58,8 @@ jobs:
             if (!titlePrefix.test(title) || !/^\S/.test(title.replace(titlePrefix, ''))) {
               throw new Error('PR 제목을 <type>(<선택 scope>): <요약> 형식으로 입력하세요. 예: docs: Update project rules');
             }
-            if ([...title].length > 72) throw new Error('PR 제목은 72자 이내로 입력하세요.');
+            const titleLength = [...title].length;
+            if (titleLength > 72) throw new Error(`PR 제목을 72자 이내로 줄이세요 (현재 ${titleLength}자).`);
             if (/[.。]$/.test(title)) throw new Error('PR 제목 끝의 마침표를 제거하세요.');
           }
 
