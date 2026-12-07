@@ -53,13 +53,13 @@ jobs:
             return marker.test(title) || marker.test(title.replace(titlePrefix, ''));
           }
 
-          function checkTitle(title) {
+          function checkTitle(title, allowLongTitle) {
             if (hasTitleMarker(title)) throw new Error('PR 제목에서 AI 표식을 제거하세요.');
             if (!titlePrefix.test(title) || !/^\S/.test(title.replace(titlePrefix, ''))) {
               throw new Error('PR 제목을 <type>(<선택 scope>): <요약> 형식으로 입력하세요. 예: docs: Update project rules');
             }
             const titleLength = [...title].length;
-            if (titleLength > 72) throw new Error(`PR 제목을 72자 이내로 줄이세요 (현재 ${titleLength}자).`);
+            if (!allowLongTitle && titleLength > 72) throw new Error(`PR 제목을 72자 이내로 줄이세요 (현재 ${titleLength}자).`);
             if (/[.。]$/.test(title)) throw new Error('PR 제목 끝의 마침표를 제거하세요.');
           }
 
@@ -100,7 +100,11 @@ jobs:
               throw new Error('PR이 변경되었습니다. 최신 검사 결과를 확인하세요.');
             }
             if (marker.test(pr.body ?? '')) throw new Error('PR 본문에서 AI 표식과 트레일러를 제거하세요.');
-            checkTitle(pr.title);
+            // Use the PR author from the API, not the workflow actor or branch name.
+            const fromDependabot = pr.user?.id === 49699333 && pr.user?.login === 'dependabot[bot]' &&
+              pr.head.repo?.full_name === process.env.GITHUB_REPOSITORY &&
+              pr.base.repo?.full_name === process.env.GITHUB_REPOSITORY;
+            checkTitle(pr.title, fromDependabot);
             await checkCommits(pr.head.sha, pr.base.sha, pr.commits, api);
           }
           JS
