@@ -6,7 +6,7 @@
   },
   "type": "module",
   "dependencies": {
-    "@gitbook/cli": "0.34.1"
+    "@gitbook/cli": "0.34.2"
   },
   "overrides": {
     "miniflare": {
