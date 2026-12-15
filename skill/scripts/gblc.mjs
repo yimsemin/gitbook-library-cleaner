@@ -21,8 +21,8 @@ import { scan } from './scan.mjs';
 const USAGE = `사용법
   gblc.mjs login
   gblc.mjs scan <스페이스 URL|ID> [--cr <번호>] [--out <폴더>]
-  gblc.mjs prepare --report <report.json> --approve <승인 ID> [--only <파일ID,...>] [--batch <개수>]
-  gblc.mjs verify --pending <pending.json> [--next] [--wait <초>]
+  gblc.mjs prepare --report <report.json> --approve <승인 ID> [--only <파일 ID,...>] [--batch <개수>]
+  gblc.mjs verify --pending <pending.json> [--next [--show-script]] [--wait <초>]
 종료 코드: 0 성공, 1 실패, 2 사용법 오류, 3 로그인 필요, 4 Change Request 필요`;
 
 const readJSON = (path) => JSON.parse(readFileSync(path, 'utf8'));
@@ -40,7 +40,7 @@ function summarize(result) {
     `스페이스: ${result.space.title}`,
     `기준: Change Request #${result.changeRequest.number} (${result.changeRequest.subject})`,
     `검사 범위: 문서 ${c.documents}개, 미병합 Change Request ${c.unmergedChangeRequests.map((n) => `#${n}`).join(', ') || '없음'}, 다른 스페이스 ${c.otherSpaces}개, 사이트 ${c.sites}개`,
-    line('unused', '삭제 후보(미사용 이미지)'),
+    line('unused', '삭제 후보'),
     line('referenced', '사용 중'),
     line('uncertain', '불확실(삭제 안 함)'),
     line('not-image', '이미지 아님(삭제 안 함)'),
@@ -94,7 +94,7 @@ function loadApproval({ report: path, approve, only }) {
 }
 
 /** 방금 한 검사(fresh)를 기준으로 다음 묶음의 스크립트와 검증 기준을 만든다. */
-function writeBatch(request, fresh) {
+function writeBatch(request, fresh, showScript) {
   const { report, approved } = loadApproval(request);
   if (fresh.changeRequest.id !== report.changeRequest.id) throw new Error('검사한 Change Request와 삭제 대상이 일치하지 않습니다');
   if (!fresh.complete) throw new Error(`재검사 불완전: ${fresh.problems.join(' / ')}`);
@@ -133,6 +133,7 @@ function writeBatch(request, fresh) {
   if (rateLimit) console.log(`API 호출: ${rateLimit.remaining}건 남음, 다음 검증에 약 ${quota.needed}건`);
   console.log(`Change Request 주소: ${report.changeRequest.url}`);
   console.log(`스크립트 폴더: ${out} (처음이거나 페이지를 새로 열었으면 delete.js, 아니면 next.js)`);
+  if (showScript) console.log('next.js 실행문:', scripts.next.trimEnd());
 }
 
 async function runPrepare(values) {
@@ -191,7 +192,7 @@ async function runVerify(values) {
   console.log(ok ? '검증 통과' : '검증 실패 - 다음 묶음을 진행하지 마세요');
   process.exitCode = ok ? 0 : 1;
   // 방금 한 검사가 다음 묶음의 삭제 직전 재검사가 된다.
-  if (ok && values.next) writeBatch(pending.request, fresh);
+  if (ok && values.next) writeBatch(pending.request, fresh, values['show-script']);
 }
 
 const { values, positionals } = parseArgs({
@@ -201,6 +202,7 @@ const { values, positionals } = parseArgs({
       ['cr', 'out', 'report', 'approve', 'only', 'batch', 'pending', 'wait'].map((n) => [n, { type: 'string' }]),
     ),
     next: { type: 'boolean' },
+    'show-script': { type: 'boolean' },
   },
 });
 

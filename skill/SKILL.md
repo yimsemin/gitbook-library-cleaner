@@ -38,7 +38,8 @@ description: GitBook 스페이스 Library에서 검사 범위 내에 참조가 �
 ### Claude의 페이지 JavaScript 실행
 
 - `prepare` 전에 삭제할 브라우저를 정한다. Change Request를 열어 로그인 화면이면, 그 브라우저에서 로그인할지 이미 로그인한 다른 브라우저(앱 안 브라우저 또는 Claude in Chrome)를 쓸지 사용자에게 묻는다.
-- `delete.js`, `next.js`는 한 번 읽어 내용을 바꾸지 않고 JavaScript 실행 도구에 그대로 넣는다.
+- `delete.js`는 한 번 읽어 내용을 바꾸지 않고 JavaScript 실행 도구에 그대로 넣는다.
+- 이어지는 묶음은 `verify`에 `--next --show-script`를 붙이고, `next.js`를 읽지 않고 출력된 실행문을 그대로 넣는다.
 - 3단계의 상태 확인 식은 `browser_batch` 한 번에 여러 개를 담는다. 개수는 남은 파일 6개당 1개, 최대 8개다. 끝났거나 멈추면 남은 식은 바로 돌아온다.
 
 ## 1. 준비: 설치와 로그인
@@ -69,7 +70,7 @@ node <skill>/scripts/gblc.mjs scan "<스페이스 URL>"
 node <skill>/scripts/gblc.mjs scan "<스페이스 URL>" --cr <번호>
 ```
 
-- Change Request를 지정했으면 번호를 `--cr`로 넘긴다. 주소를 받으면 `/changes/12/`의 `12`처럼 번호를 읽는다. `--cr`을 생략하면 그 스페이스에서 번호가 가장 큰 초안 또는 열린 Change Request를 검사한다.
+- Change Request를 지정했으면 번호를 `--cr`로 넘긴다. 주소를 받으면 `/changes/12/`의 `12`처럼 번호를 읽는다. `--cr`을 생략하면 번호가 가장 큰 열린 Change Request를 검사한다. 열린 Change Request가 없으면 번호가 가장 큰 초안을 검사한다.
 - 지정 없이 실행한 `scan`이 **종료 코드 4**(`Change Request 필요`)로 끝나면 로그인된 GitBook 편집 브라우저에서 대상 스페이스의 **Edit**으로 새 초안을 연다. 대상 스페이스와 초안 번호를 확인하고 그 번호를 `--cr`로 넘겨 다시 검사한다. 초안을 만들 수 없으면 필요한 권한이나 브라우저 로그인을 사용자에게 알린다. 사용자가 GitBook에 변경을 남기지 말라고 요청했다면 초안을 만드는 대신 검사에 필요한 대상을 알린다.
 - `scan`, `prepare`, `verify`는 사용자가 설치한 저장소 루트에서 실행한다. `<skill>`만 따로 설치돼 있다면 사용자가 열어 둔 작업 폴더를 사용한다.
 - 결과는 실행한 위치의 `gblc-reports/<시각>/`에 저장된다. 실제 문서의 정보가 들어 있으므로 커밋하거나 배포본에 넣지 않는다.
@@ -78,7 +79,7 @@ node <skill>/scripts/gblc.mjs scan "<스페이스 URL>" --cr <번호>
 
 검사, `prepare`, `verify`는 각각 전체를 검사하며 문서 수 이상의 API 요청을 쓴다. `호출 제한` 오류나 `삭제 묶음을 만들지 않았습니다`가 나오면 반복해서 실행하지 말고, 안내된 시각 뒤에 다시 실행한다고 알린다.
 
-대상 Change Request 번호, 후보 개수, 총용량과 `candidates.tsv` 경로를 먼저 알려준다. 명령 출력에 후보 목록이 있으면 파일명, 용량, 파일 ID를 채팅에서 보여준다. 검사가 끝나고 후보가 없으면 그 결과로 마친다. 사용자가 검사만 요청한 경우 삭제 승인 단계로 넘어가지 않는다.
+대상 Change Request 번호, 삭제 후보의 개수와 총용량, `candidates.tsv` 경로를 먼저 알려준다. 명령 출력에 삭제 후보 목록이 있으면 파일명, 용량, 파일 ID를 채팅에서 보여준다. 검사가 끝나고 삭제 후보가 없으면 그 결과로 마친다. 사용자가 검사만 요청한 경우 삭제 승인 단계로 넘어가지 않는다.
 
 삭제를 요청받았고 대상 Change Request의 검사가 완료되어 후보가 있으면 아래 한계를 알리고 전체 삭제 또는 특정 파일 삭제를 요청할 수 있다고 안내한다. 사용자가 그 목록의 전체 또는 일부를 명확히 삭제해 달라고 하면 승인으로 처리한다. 일부 승인에서 파일명이 중복되거나 대상이 모호하면 파일 ID로 확인한다. 삭제와 검증이 끝날 때까지 대상 스페이스와 Change Request를 수정하지 말아 달라고 알린다.
 
@@ -97,12 +98,12 @@ node <skill>/scripts/gblc.mjs scan "<스페이스 URL>" --cr <번호>
 node <skill>/scripts/gblc.mjs prepare --report <report.json> --approve <승인 ID>
 ```
 
-`prepare`는 전체를 다시 검사하고, 승인 후 참조가 생긴 파일이 있으면 중단한다. 일부만 승인받았다면 `--only <파일ID,파일ID>`를 붙인다. 스크립트와 `pending.json`은 보고서 폴더에 저장된다.
+`prepare`는 전체를 다시 검사하고, 승인 후 참조가 생긴 파일이 있으면 중단한다. 일부만 승인받았다면 `--only <파일 ID,...>`를 붙인다. 파일 ID는 쉼표로 구분한다. 스크립트와 `pending.json`은 보고서 폴더에 저장된다.
 
 브라우저에서:
 
 1. 출력된 Change Request의 **Editor** 화면을 열고 왼쪽 **Library > Images**로 들어가 **목록 보기**로 바꾼다. 화면 언어는 영어여야 한다.
-   화면 캡처 대신 아래 식으로 확인한다. `en true true`(언어, Images 검색창, 목록 보기)가 아니면 화면을 맞춘다.
+   화면을 옮길 때는 캡처 대신 요소를 글자로 찾아 누른다(**Editor**, **Library**, **Images**, **Switch to list view** 순). 찾지 못할 때만 캡처한다. 화면이 맞는지는 아래 식으로 확인한다. `en true true`(언어, Images 검색창, 목록 보기)가 아니면 화면을 맞춘다.
 
 ```js
 [document.documentElement.lang, !!document.querySelector('input[type="search"][placeholder^="Search images"]'), [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Switch to grid view')].join(' ')

@@ -2,7 +2,7 @@
 import { api as gitbook } from './gitbook.mjs';
 import { allPages, classify, collectDocuments, revisionText } from './lib.mjs';
 
-const ACTIVE_STATUSES = ['draft', 'open'];
+const ACTIVE_STATUSES = ['open', 'draft'];
 const PROTECTED_STATUSES = [...ACTIVE_STATUSES, 'archived']; // 병합되지 않은 Change Request
 
 async function snapshot(api, spaceId) {
@@ -57,11 +57,7 @@ async function readSpace(api, spaceId, label, before) {
     }),
   );
 
-  const after = await snapshot(api, spaceId);
-  if (fingerprint(before) !== fingerprint(after)) {
-    problems.push(`${label || '대상 스페이스'}: 검사 중에 내용이 바뀌었습니다`);
-  }
-  return { ...after, sources, problems, documentCount: documents.size };
+  return { before, sources, problems, documentCount: documents.size };
 }
 
 /** 사이트 전체 설정과 스페이스별 설정(로고, 파비콘 등)의 참조. */
@@ -82,9 +78,11 @@ async function readSite(api, organization, site) {
 export async function scan(spaceId, { changeRequest, api = gitbook } = {}) {
   const { requests: requestsBefore } = api.usage();
   const before = await snapshot(api, spaceId);
-  const active = before.changeRequests.filter((cr) => ACTIVE_STATUSES.includes(cr.status));
+  const active = before.changeRequests
+    .filter((cr) => ACTIVE_STATUSES.includes(cr.status))
+    .sort((a, b) => b.number - a.number);
   const targetCR = changeRequest === undefined
-    ? active.sort((a, b) => b.number - a.number)[0]
+    ? active.find((cr) => cr.status === 'open') ?? active[0]
     : active.find((cr) => String(cr.number) === String(changeRequest));
   if (!targetCR) {
     if (changeRequest !== undefined) throw new Error(`초안 또는 열린 상태의 Change Request가 아닙니다: #${changeRequest}`);
@@ -100,21 +98,32 @@ export async function scan(spaceId, { changeRequest, api = gitbook } = {}) {
     .map((s) => (typeof s === 'string' ? { id: s, title: s } : s))
     .filter((s) => s.id !== spaceId);
 
-  const [target, otherResults, sites] = await Promise.all([
-    readSpace(api, spaceId, '', before),
-    Promise.all(others.map((other) => readSpace(api, other.id, `[${other.title}] `))),
+  const spaces = [
+    { id: spaceId, label: '', before },
+    ...others.map(({ id, title }) => ({ id, label: `[${title}] ` })),
+  ];
+  const [results, sites] = await Promise.all([
+    Promise.all(spaces.map(({ id, label, before }) => readSpace(api, id, label, before))),
     api.sites(organization).then((list) => Promise.all(list.map((site) => readSite(api, organization, site)))),
   ]);
 
-  const { space } = target;
-  const results = [target, ...otherResults];
   const sources = [...results.flatMap((r) => r.sources), ...sites.flat()];
   const problems = results.flatMap((r) => r.problems);
   if (listed.length === others.length) problems.push('조직의 스페이스 목록에 대상 스페이스가 없습니다');
 
-  const mainFiles = await api.mainFiles(spaceId);
-  const targetFiles = await api.changeRequestFiles(spaceId, targetCR.id);
+  const [mainFiles, targetFiles] = await Promise.all([
+    api.mainFiles(spaceId),
+    api.changeRequestFiles(spaceId, targetCR.id),
+  ]);
   const files = classify(targetFiles, sources);
+
+  const after = await Promise.all(spaces.map(({ id }) => snapshot(api, id)));
+  for (const [index, { label }] of spaces.entries()) {
+    if (fingerprint(results[index].before) !== fingerprint(after[index])) {
+      problems.push(`${label || '대상 스페이스'}: 검사 중에 내용이 바뀌었습니다`);
+    }
+  }
+  const [{ space, changeRequests }] = after;
 
   return {
     scannedAt: new Date().toISOString(),
@@ -127,8 +136,8 @@ export async function scan(spaceId, { changeRequest, api = gitbook } = {}) {
       url: targetCR.urls?.app,
     },
     coverage: {
-      unmergedChangeRequests: target.changeRequests.map((c) => c.number).sort((a, b) => a - b),
-      documents: target.documentCount,
+      unmergedChangeRequests: changeRequests.map((c) => c.number).sort((a, b) => a - b),
+      documents: results[0].documentCount,
       otherSpaces: others.length,
       sites: sites.length,
     },
