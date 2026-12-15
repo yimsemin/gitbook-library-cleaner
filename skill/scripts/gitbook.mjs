@@ -27,7 +27,7 @@ function loginRequired(reason) {
  * CLI의 `whoami`를 실행해, 필요하면 로그인을 갱신한 CLI가 쓰는 API 주소와 인증 값을 받는다.
  * 인증 값은 메모리에만 둔다. CLI의 표준 출력(계정 정보)은 로그인 여부만 확인하고 버린다.
  */
-function cliCredentials() {
+export function cliCredentials() {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['--import', CAPTURE, CLI, 'whoami', '--json'], {
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
