@@ -173,11 +173,12 @@ function fakeSpace(overrides = {}) {
   };
 }
 
-test('scan uses the latest eligible change request unless a specific one is requested', async () => {
+test('scan prefers the latest open change request and falls back to the latest draft', async () => {
   const requests = [
-    { id: 'draft10', number: 10, status: 'draft', revision: 'r10' },
-    { id: 'open9', number: 9, status: 'open', revision: 'r9' },
+    { id: 'draft1', number: 1, status: 'draft', revision: 'r1' },
     { id: 'open2', number: 2, status: 'open', revision: 'r2' },
+    { id: 'open9', number: 9, status: 'open', revision: 'r9' },
+    { id: 'draft10', number: 10, status: 'draft', revision: 'r10' },
     { id: 'archived11', number: 11, status: 'archived', revision: 'r11' },
   ];
   const api = fakeSpace({
@@ -186,12 +187,18 @@ test('scan uses the latest eligible change request unless a specific one is requ
   });
 
   const latest = await scan('s', { api });
-  assert.equal(latest.changeRequest.id, 'draft10');
-  assert.deepEqual(latest.files.map((file) => file.id), ['file-draft10']);
-  const explicit = await scan('s', { api, changeRequest: '2' });
-  assert.equal(explicit.changeRequest.id, 'open2');
-  assert.deepEqual(explicit.files.map((file) => file.id), ['file-open2']);
+  assert.equal(latest.changeRequest.id, 'open9');
+  assert.deepEqual(latest.files.map((file) => file.id), ['file-open9']);
+  const explicit = await scan('s', { api, changeRequest: '1' });
+  assert.equal(explicit.changeRequest.id, 'draft1');
+  assert.deepEqual(explicit.files.map((file) => file.id), ['file-draft1']);
   await assert.rejects(scan('s', { api, changeRequest: '11' }), /초안 또는 열린 상태/);
+
+  const draftsOnly = fakeSpace({
+    changeRequests: async (_, status) => status === 'open' ? [] : requests.filter((request) => request.status === status),
+  });
+  const draft = await scan('s', { api: draftsOnly });
+  assert.equal(draft.changeRequest.id, 'draft10');
 });
 
 test('scan requires a new draft when only archived change requests exist', async () => {
@@ -212,6 +219,22 @@ test('a change during the scan makes it incomplete', async () => {
 
 test('a document that cannot be read stops the scan', async () => {
   await assert.rejects(scan('s', { api: fakeSpace({ document: async () => ({}) }) }), /문서 형식/);
+});
+
+test('adding an image reference while reading the file list makes the scan incomplete', async () => {
+  let revision = 'before';
+  const { changeRequestFiles } = fakeSpace();
+  const api = fakeSpace({
+    space: async () => ({ title: '대상', organization: 'o', revision }),
+    document: async () => ({ nodes: revision === 'after' ? [{ file: 'file1' }] : [] }),
+    changeRequestFiles: async () => {
+      revision = 'after';
+      return changeRequestFiles();
+    },
+  });
+  const result = await scan('s', { api });
+  assert.equal(result.complete, false);
+  assert.match(result.problems.join(), /검사 중에 내용이 바뀌었습니다/);
 });
 
 test('verify blocks the next batch when an unrelated file disappears during the rescan', () => {
