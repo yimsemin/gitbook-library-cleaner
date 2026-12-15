@@ -16,6 +16,7 @@ skill/                     배포 단위
   test/gitbook.test.mjs    조회, 로그인 재사용, 검사 중단 조건 테스트
   package.json             GitBook CLI 버전 고정
   .npmrc                   설치 스크립트 실행 차단
+dev/test-space.mjs         실제 GitBook 시험용 스페이스 준비 (배포하지 않음)
 ```
 
 ## 조회 방식
@@ -53,11 +54,50 @@ skill/                     배포 단위
 ## 코드를 고친 뒤
 
 1. `skill` 폴더에서 `npm test`를 실행합니다.
-2. 판정 로직이나 삭제 스크립트를 고쳤다면 `--batch 2`로 삭제와 검증을 다시 확인합니다.
+2. 검사 범위, 판정 로직, 삭제 스크립트를 고쳤다면 아래 실제 시험을 합니다.
 
 실제 스페이스에서 확인하지 않은 동작: Codex에서 `next.js`로 이어서 삭제, 병합 후 게시본, 호출 제한 응답 처리, 읽기 전용 토큰 검사, macOS·Linux. 확인하면 이 목록에서 지우고 README의 관련 문구를 고칩니다.
 
 CLI 버전을 올리면 `npm test`가 저장된 로그인의 갱신과 재사용을 임시 설정 폴더와 로컬 서버로 확인합니다.
+
+## 실제 시험
+
+시험마다 새 비공개 스페이스를 씁니다. 저장소 루트에서 실행하며, `skill`의 설치(`npm ci`)와 로그인(`gblc.mjs login`)이 필요합니다.
+
+```sh
+node dev/test-space.mjs create [조직 URL|ID]        # 스페이스를 만들고 주소를 출력
+node dev/test-space.mjs open <스페이스 URL>         # 삭제 대상 Change Request를 열림으로
+node dev/test-space.mjs ref <스페이스 URL> u1.png   # 후보를 본문에 삽입
+node dev/test-space.mjs ref <스페이스 URL>          # 삽입한 후보를 제거
+```
+
+이 스크립트는 스킬과 달리 GitBook에 씁니다. 제목이 `gblc-test`로 시작하는 스페이스만 고치며, 병합은 새 스페이스의 준비용 Change Request만 합니다.
+
+`create`가 만드는 구성:
+
+| 대상 | 내용 |
+|---|---|
+| 본문 | 이미지 8개를 Library에 올리고 `a-used-in-body.png`만 삽입 |
+| Change Request #2 | 삭제 대상 |
+| Change Request #3 | 더 최신인 초안. `b-used-in-other-cr.png` 사용 |
+| 미사용 | `u1.png` ~ `u6.png` |
+
+[SKILL.md](../skill/SKILL.md)의 절차로 아래를 확인합니다.
+
+| 순서 | 할 일 | 기대 결과 |
+|---|---|---|
+| 1 | `create` 뒤 번호 없이 검사 | #3 선택 (초안만 있을 때) |
+| 2 | `open` 뒤 번호 없이 검사 | #2 선택, 후보 6개, 사용 중 2개, 모두 읽음 |
+| 3 | `ref`로 `u1.png` 삽입 뒤 2번 보고서로 `prepare` | `승인 후 참조가 생긴 파일이 있어 중단합니다`, 종료 코드 1 |
+| 4 | `ref`로 제거하고 새로 검사 | 후보 6개 |
+| 5 | `u1`~`u5`만 승인해 `--only`, `--batch 2`로 `prepare`. `delete.js` 실행 뒤 `--next` 없이 `verify` | 검증 통과 |
+| 6 | 같은 `prepare`를 다시 실행하고 같은 페이지에서 `next.js` 실행, `verify --next`. 남은 1개도 `next.js`와 `verify --next` | 매번 검증 통과, 마지막에 `삭제할 파일이 남아 있지 않습니다` |
+| 7 | 병합 전 본문 확인 | 파일 8개 그대로 |
+| 8 | 사용자가 #2를 직접 병합 | 본문 파일 3개(`a`, `b`, `u6`), 본문 이미지 표시 |
+
+- 후보와 "사용 중" 이미지는 먼저 본문에 병합해야 합니다. 다른 Change Request에서만 올린 파일은 삭제 대상의 Library에 없어 판정을 확인할 수 없습니다.
+- 검사는 같은 조직의 모든 스페이스를 읽습니다. 시험하는 동안 조직의 문서를 고치지 말고, 끝난 시험 스페이스는 GitBook에서 지웁니다.
+- 게시본 확인에는 사이트 게시가 필요합니다. 무료(basic) 사이트는 `unlisted`와 `share-link`를 지원하지 않아 `public`으로만 게시할 수 있습니다.
 
 ## 의존 패키지의 취약점
 
