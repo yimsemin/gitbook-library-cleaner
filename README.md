@@ -31,7 +31,7 @@ https://github.com/yimsemin/gitbook-library-cleaner 를 지금 열어 둔 빈 �
 
 1. 에이전트가 사용하는 브라우저에서 **GitBook 웹사이트에 로그인**하세요. 대상 스페이스의 편집 권한이 필요합니다.
 
-   Codex에서 삭제하려면 **설정 → Browser → Developer mode → Enable full CDP access**를 켜세요.
+   자동 삭제는 Codex에서 **설정 → Browser → Developer mode → Enable full CDP access**가 필요합니다. 파일이 적거나 이 기능을 사용할 수 없다면, 승인된 파일을 브라우저에서 직접 선택해 삭제할 수도 있습니다. 어느 방식을 쓰든 삭제 직전 재검사와 삭제 후 검증이 필요합니다.
 
 2. 후보를 확인한 채팅에서 아래처럼 삭제를 요청하세요.
 
@@ -58,6 +58,7 @@ https://github.com/yimsemin/gitbook-library-cleaner 를 지금 열어 둔 빈 �
 
 ## 참고
 
+- CLI를 실행할 수 없는 클라우드 등에서는 연결된 GitBook API·MCP로 필요한 데이터를 모두 조회하고 기존 검사 로직을 실행할 수 있는 경우에만 검사합니다. 별도 클라우드 실행 기능을 제공하는 것은 아닙니다.
 - 기본 CLI 로그인은 검사에 필요한 읽기 권한 외에 쓰기·병합·게시 권한도 부여합니다. [읽기 전용 토큰으로 로그인하는 방법](skill/SKILL.md#1-준비-설치와-로그인)도 있습니다.
 - Full CDP access를 켜면 Codex가 연결된 브라우저의 페이지와 데이터에 더 넓게 접근할 수 있습니다. 삭제가 끝나면 끄세요.
 
